@@ -1,0 +1,594 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1.0" />
+<title>IncreMat — 计数显示</title>
+<style>
+  :root {
+    --bg: #0b0f17;
+    --panel: #131a26;
+    --accent: #38e1b0;
+    --accent-dim: #1f6f5a;
+    --text: #e8eef5;
+    --muted: #6c7a8d;
+    --bad: #ff5d6c;
+  }
+  * { box-sizing: border-box; margin: 0; padding: 0; }
+  html { height: 100%; }
+  body {
+    background: radial-gradient(circle at 50% 0%, #16202f 0%, var(--bg) 60%);
+    background-attachment: fixed;
+    color: var(--text);
+    font-family: "Segoe UI", system-ui, -apple-system, sans-serif;
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    justify-content: center;
+    /* Grow with content (no fixed height) so tall layouts scroll instead of clipping.
+       Padding clears the fixed top bar and the fixed hint at the bottom. */
+    min-height: 100vh;
+    padding: 60px 16px 92px;
+    overflow-y: auto;
+    user-select: none;
+  }
+
+  /* Top status bar */
+  .topbar {
+    position: fixed;
+    top: 0; left: 0; right: 0;
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    padding: 14px 22px;
+    font-size: 14px;
+    letter-spacing: 0.08em;
+    text-transform: uppercase;
+    color: var(--muted);
+  }
+  .brand { font-weight: 700; color: var(--text); }
+  .status { display: flex; align-items: center; gap: 8px; }
+  .dot {
+    width: 10px; height: 10px; border-radius: 50%;
+    background: var(--bad);
+    box-shadow: 0 0 8px var(--bad);
+    transition: all 0.3s;
+  }
+  .dot.on { background: var(--accent); box-shadow: 0 0 10px var(--accent); }
+
+  /* Main rep counter */
+  .label {
+    font-size: clamp(18px, 3vw, 28px);
+    letter-spacing: 0.35em;
+    text-transform: uppercase;
+    color: var(--muted);
+    margin-bottom: 0.1em;
+  }
+  .reps {
+    font-size: clamp(120px, 34vw, 460px);
+    font-weight: 800;
+    line-height: 0.9;
+    font-variant-numeric: tabular-nums;
+    color: var(--accent);
+    text-shadow: 0 0 40px rgba(56, 225, 176, 0.25);
+    transition: transform 0.08s ease-out;
+  }
+  .reps.bump { transform: scale(1.06); }
+
+  /* Secondary metrics */
+  .metrics {
+    display: flex;
+    gap: clamp(24px, 6vw, 80px);
+    margin-top: 32px;
+  }
+  .metric { text-align: center; min-width: 120px; }
+  .metric .val {
+    font-size: clamp(28px, 5vw, 52px);
+    font-weight: 700;
+    font-variant-numeric: tabular-nums;
+  }
+  .metric .cap {
+    font-size: 13px;
+    letter-spacing: 0.18em;
+    text-transform: uppercase;
+    color: var(--muted);
+    margin-top: 6px;
+  }
+
+  /* Layer progress dots */
+  .layers {
+    display: flex;
+    gap: 12px;
+    margin-top: 40px;
+  }
+  .layer-dot {
+    width: 16px; height: 16px; border-radius: 50%;
+    background: var(--panel);
+    border: 2px solid var(--accent-dim);
+    transition: all 0.25s;
+  }
+  .layer-dot.filled {
+    background: var(--accent);
+    border-color: var(--accent);
+    box-shadow: 0 0 10px rgba(56, 225, 176, 0.6);
+  }
+
+  /* Connect button */
+  button {
+    margin-top: 48px;
+    background: var(--accent);
+    color: #04130d;
+    border: none;
+    border-radius: 999px;
+    padding: 16px 40px;
+    font-size: 18px;
+    font-weight: 700;
+    letter-spacing: 0.05em;
+    cursor: pointer;
+    transition: transform 0.1s, opacity 0.2s;
+  }
+  button:hover { transform: translateY(-2px); }
+  button:active { transform: translateY(0); }
+  button.hidden { display: none; }
+
+  /* Chair-stand test panel */
+  .test-panel {
+    margin-top: 40px;
+    width: min(92vw, 520px);
+    background: var(--panel);
+    border: 1px solid #1f2a3a;
+    border-radius: 18px;
+    padding: 22px 24px 24px;
+    text-align: center;
+  }
+  .test-panel h2 {
+    font-size: 16px;
+    letter-spacing: 0.18em;
+    text-transform: uppercase;
+    color: var(--muted);
+    font-weight: 700;
+    margin-bottom: 18px;
+  }
+  .test-inputs {
+    display: flex;
+    gap: 18px;
+    justify-content: center;
+    align-items: flex-start;
+    flex-wrap: wrap;
+  }
+  .field { display: flex; flex-direction: column; align-items: center; gap: 8px; }
+  .field label {
+    font-size: 11px;
+    letter-spacing: 0.16em;
+    text-transform: uppercase;
+    color: var(--muted);
+  }
+  #ageInput {
+    width: 96px;
+    background: #0b0f17;
+    border: 1px solid #283545;
+    border-radius: 10px;
+    color: var(--text);
+    font-size: 22px;
+    font-weight: 700;
+    padding: 10px 12px;
+    text-align: center;
+  }
+  #ageInput:focus { outline: none; border-color: var(--accent); }
+  .sex-toggle { display: flex; gap: 8px; }
+  .sex-btn {
+    margin: 0;
+    background: #0b0f17;
+    color: var(--muted);
+    border: 1px solid #283545;
+    border-radius: 10px;
+    padding: 11px 18px;
+    font-size: 15px;
+    font-weight: 700;
+    letter-spacing: normal;
+  }
+  .sex-btn:hover { transform: none; }
+  .sex-btn.sel {
+    background: var(--accent-dim);
+    color: var(--text);
+    border-color: var(--accent);
+  }
+  #startTestBtn {
+    margin-top: 22px;
+    padding: 14px 36px;
+    font-size: 17px;
+  }
+  #startTestBtn:disabled {
+    opacity: 0.4;
+    cursor: not-allowed;
+    transform: none;
+  }
+  .test-status {
+    margin-top: 18px;
+    font-size: clamp(30px, 9vw, 60px);
+    font-weight: 800;
+    font-variant-numeric: tabular-nums;
+    color: var(--text);
+    min-height: 1.1em;
+    line-height: 1.05;
+  }
+  .test-status .sub {
+    display: block;
+    font-size: 14px;
+    font-weight: 600;
+    letter-spacing: 0.14em;
+    text-transform: uppercase;
+    color: var(--muted);
+    margin-top: 6px;
+  }
+  .test-result {
+    margin-top: 14px;
+    font-size: 15px;
+    line-height: 1.55;
+    color: var(--text);
+  }
+  .test-result .verdict { display: inline-block; font-weight: 800; font-size: 18px; margin-bottom: 4px; }
+  .test-result .verdict.good { color: var(--accent); }
+  .test-result .verdict.bad { color: var(--bad); }
+  .test-result .verdict.none { color: var(--muted); }
+  .test-note {
+    margin-top: 16px;
+    font-size: 11px;
+    color: var(--muted);
+    line-height: 1.45;
+  }
+
+  .hint {
+    position: fixed;
+    bottom: 18px;
+    font-size: 13px;
+    color: var(--muted);
+    text-align: center;
+    padding: 0 20px;
+  }
+  .err { color: var(--bad); }
+</style>
+</head>
+<body>
+  <div class="topbar">
+    <span class="brand">IncreMat</span>
+    <span class="status">
+      <span id="dot" class="dot"></span>
+      <span id="statusText">未连接</span>
+    </span>
+  </div>
+
+  <div class="label">次数</div>
+  <div id="reps" class="reps">0</div>
+
+  <div class="metrics">
+    <div class="metric">
+      <div id="pace" class="val">—</div>
+      <div class="cap">秒 / 次</div>
+    </div>
+    <div class="metric">
+      <div id="rpm" class="val">—</div>
+      <div class="cap">次 / 分钟</div>
+    </div>
+    <div class="metric">
+      <div id="chunk" class="val">—</div>
+      <div class="cap">层 · 段</div>
+    </div>
+  </div>
+
+  <div id="layers" class="layers"></div>
+
+  <button id="connectBtn">连接坐垫</button>
+
+  <section class="test-panel">
+    <h2>起立测试 · 30秒</h2>
+    <div class="test-inputs">
+      <div class="field">
+        <label for="ageInput">年龄</label>
+        <input id="ageInput" type="number" min="1" max="120" inputmode="numeric" placeholder="—" />
+      </div>
+      <div class="field">
+        <label>性别</label>
+        <div class="sex-toggle">
+          <button id="sexMale" class="sex-btn" type="button">男</button>
+          <button id="sexFemale" class="sex-btn" type="button">女</button>
+        </div>
+      </div>
+    </div>
+    <button id="startTestBtn" type="button" disabled>开始测试</button>
+    <div id="testStatus" class="test-status"></div>
+    <div id="testResult" class="test-result"></div>
+    <div class="test-note">
+      统计坐垫上完成的「坐—站」循环次数。按照测试规范，0:30 时正处于
+      起立一半的动作也计为一次——如有需要请手动加上。
+    </div>
+  </section>
+
+  <div id="hint" class="hint"></div>
+
+<script>
+  // ---- IncreMat BLE spec (mirrors firmware UUIDs) ----
+  const SERVICE_UUID   = "4fafc201-1fb5-459e-8fcc-c5c9c3319100";
+  const CHAR_REP_COUNT = "4fafc201-1fb5-459e-8fcc-c5c9c3319101"; // uint16 LE
+  const CHAR_REP_SPEED = "4fafc201-1fb5-459e-8fcc-c5c9c3319102"; // float32 LE, avg sec/rep
+  const CHAR_BATTERY   = "4fafc201-1fb5-459e-8fcc-c5c9c3319103"; // uint8 %
+  const CHAR_PLAYBACK  = "4fafc201-1fb5-459e-8fcc-c5c9c3319106"; // [layer, chunk]
+
+  const MAX_LAYERS = 5; // matches firmware MAX_LAYERS
+
+  // ---- 30-second chair-stand (sit-to-stand) test ----
+  // Below-average (fall-risk) cutoffs: a score BELOW the value = elevated fall risk,
+  // a score >= the value = at/above average. Reference data covers ages 60–94.
+  const CHAIR_STAND_THRESHOLDS = [
+    { minAge: 60, maxAge: 64, male: 14, female: 12 },
+    { minAge: 65, maxAge: 69, male: 12, female: 11 },
+    { minAge: 70, maxAge: 74, male: 12, female: 10 },
+    { minAge: 75, maxAge: 79, male: 11, female: 10 },
+    { minAge: 80, maxAge: 84, male: 10, female:  9 },
+    { minAge: 85, maxAge: 89, male:  8, female:  8 },
+    { minAge: 90, maxAge: 94, male:  7, female:  4 },
+  ];
+  const TEST_DURATION_S = 30;
+  const READY_COUNTDOWN_S = 3; // brief "get into position" countdown before the 30s starts
+
+  function lookupThreshold(age, sex) {
+    const band = CHAIR_STAND_THRESHOLDS.find(b => age >= b.minAge && age <= b.maxAge);
+    return band ? band[sex] : null; // null = age outside the reference range
+  }
+
+  const els = {
+    reps:    document.getElementById("reps"),
+    pace:    document.getElementById("pace"),
+    rpm:     document.getElementById("rpm"),
+    chunk:   document.getElementById("chunk"),
+    layers:  document.getElementById("layers"),
+    dot:     document.getElementById("dot"),
+    status:  document.getElementById("statusText"),
+    btn:     document.getElementById("connectBtn"),
+    hint:    document.getElementById("hint"),
+    age:        document.getElementById("ageInput"),
+    sexMale:    document.getElementById("sexMale"),
+    sexFemale:  document.getElementById("sexFemale"),
+    startTest:  document.getElementById("startTestBtn"),
+    testStatus: document.getElementById("testStatus"),
+    testResult: document.getElementById("testResult"),
+  };
+
+  // Build the layer progress dots once
+  const layerDots = [];
+  for (let i = 0; i < MAX_LAYERS; i++) {
+    const d = document.createElement("div");
+    d.className = "layer-dot";
+    els.layers.appendChild(d);
+    layerDots.push(d);
+  }
+
+  let device = null;
+
+  // Chair-stand test state
+  let lastRepCount = 0;        // most recent value from onRepCount
+  let selectedSex = null;      // "male" | "female"
+  let testState = "idle";      // idle | countdown | running | done
+  let testTimer = null;        // active setInterval handle (countdown or running)
+  let testBaselineReps = 0;    // repCount snapshot at the start of the 30s window
+  let testEndAt = 0;           // performance.now() timestamp the window ends
+
+  function setConnected(on) {
+    els.dot.classList.toggle("on", on);
+    els.status.textContent = on ? "已连接" : "未连接";
+    els.btn.classList.toggle("hidden", on);
+    refreshStartBtn();
+  }
+
+  function setHint(msg, isErr = false) {
+    els.hint.textContent = msg || "";
+    els.hint.classList.toggle("err", isErr);
+  }
+
+  function onRepCount(value) {
+    const reps = value.getUint16(0, /*littleEndian=*/true);
+    lastRepCount = reps;
+    els.reps.textContent = reps;
+    // brief "bump" animation on each new rep
+    els.reps.classList.remove("bump");
+    void els.reps.offsetWidth; // restart animation
+    els.reps.classList.add("bump");
+    // Update the live stand count if a test is in progress
+    if (testState === "running") renderRunning();
+  }
+
+  function onRepSpeed(value) {
+    const sec = value.getFloat32(0, true);
+    if (sec > 0 && isFinite(sec)) {
+      els.pace.textContent = sec.toFixed(1);
+      els.rpm.textContent = (60 / sec).toFixed(0);
+    } else {
+      els.pace.textContent = "—";
+      els.rpm.textContent = "—";
+    }
+  }
+
+  function onPlayback(value) {
+    const layer = value.getUint8(0);
+    const chunk = value.getUint8(1);
+    els.chunk.textContent = `${layer} · ${chunk}`;
+    layerDots.forEach((d, i) => d.classList.toggle("filled", i < layer));
+  }
+
+  async function subscribe(service, uuid, handler) {
+    try {
+      const ch = await service.getCharacteristic(uuid);
+      ch.addEventListener("characteristicvaluechanged", (e) =>
+        handler(e.target.value)
+      );
+      await ch.startNotifications();
+      // Prime with the current value if it's already readable
+      try { handler(await ch.readValue()); } catch (_) {}
+    } catch (err) {
+      console.warn("Characteristic unavailable:", uuid, err);
+    }
+  }
+
+  function resetUI() {
+    setConnected(false);
+    els.reps.textContent = "0";
+    els.pace.textContent = "—";
+    els.rpm.textContent = "—";
+    els.chunk.textContent = "—";
+    layerDots.forEach((d) => d.classList.remove("filled"));
+    lastRepCount = 0;
+  }
+
+  function onDisconnected() {
+    abortTest("测试中断 — 坐垫已断开连接。");
+    resetUI();
+    setHint("坐垫已断开连接。点击「连接坐垫」重新连接。");
+  }
+
+  async function connect() {
+    if (!navigator.bluetooth) {
+      setHint("不支持 Web 蓝牙。请通过 HTTPS 或 file:// 使用 Chrome 或 Edge。", true);
+      return;
+    }
+    try {
+      setHint("请在设备选择框中选择「IncreMat」…");
+      device = await navigator.bluetooth.requestDevice({
+        filters: [{ name: "IncreMat" }, { services: [SERVICE_UUID] }],
+        optionalServices: [SERVICE_UUID],
+      });
+      device.addEventListener("gattserverdisconnected", onDisconnected);
+
+      setHint("正在连接…");
+      const server = await device.gatt.connect();
+      const service = await server.getPrimaryService(SERVICE_UUID);
+
+      await subscribe(service, CHAR_REP_COUNT, onRepCount);
+      await subscribe(service, CHAR_REP_SPEED, onRepSpeed);
+      await subscribe(service, CHAR_PLAYBACK,  onPlayback);
+
+      setConnected(true);
+      setHint("");
+    } catch (err) {
+      if (err && err.name === "NotFoundError") {
+        setHint("未选择设备。");
+      } else {
+        setHint("连接失败：" + (err.message || err), true);
+      }
+    }
+  }
+
+  // ---- Chair-stand test logic ----
+  function testInputsValid() {
+    const age = parseInt(els.age.value, 10);
+    return Number.isFinite(age) && age > 0 && age <= 120 && selectedSex !== null;
+  }
+
+  function refreshStartBtn() {
+    const connected = els.dot.classList.contains("on");
+    const busy = testState === "countdown" || testState === "running";
+    els.startTest.disabled = !connected || !testInputsValid() || busy;
+  }
+
+  function selectSex(sex) {
+    selectedSex = sex;
+    els.sexMale.classList.toggle("sel", sex === "male");
+    els.sexFemale.classList.toggle("sel", sex === "female");
+    refreshStartBtn();
+  }
+
+  function clearTestTimer() {
+    if (testTimer !== null) { clearInterval(testTimer); testTimer = null; }
+  }
+
+  function liveTestCount() {
+    // Clamp in case the firmware resets repCount mid-test (BLE blip / session reset)
+    return Math.max(0, lastRepCount - testBaselineReps);
+  }
+
+  function renderRunning() {
+    const remaining = Math.max(0, Math.ceil((testEndAt - performance.now()) / 1000));
+    const n = liveTestCount();
+    els.testStatus.innerHTML =
+      `${remaining}<span class="sub">秒剩余 · 已完成 ${n} 次</span>`;
+  }
+
+  function abortTest(msg) {
+    if (testState !== "countdown" && testState !== "running") return;
+    clearTestTimer();
+    testState = "idle";
+    els.testStatus.textContent = "";
+    els.testResult.innerHTML = msg ? `<span class="verdict bad">${msg}</span>` : "";
+    refreshStartBtn();
+  }
+
+  function finishTest() {
+    clearTestTimer();
+    testState = "done";
+    const stands = liveTestCount();
+    const age = parseInt(els.age.value, 10);
+    const threshold = lookupThreshold(age, selectedSex);
+    els.testStatus.innerHTML = `${stands}<span class="sub">30秒内起立次数</span>`;
+
+    if (threshold === null) {
+      els.testResult.innerHTML =
+        `<span class="verdict none">年龄 ${age} 岁无标准阈值</span><br>` +
+        `已记录 ${stands} 次起立（参考数据适用于 60–94 岁）。`;
+    } else {
+      const below = stands < threshold;
+      const sexLabel = selectedSex === "male" ? "男" : "女";
+      els.testResult.innerHTML =
+        `<span class="verdict ${below ? "bad" : "good"}">` +
+        `${below ? "低于平均 — 跌倒风险较高" : "达到或高于平均"}</span><br>` +
+        `${stands} 次起立，${sexLabel}性 ${age} 岁的阈值为 ${threshold}。`;
+    }
+    refreshStartBtn();
+  }
+
+  function beginWindow() {
+    testState = "running";
+    testBaselineReps = lastRepCount;        // only stands during the window count
+    testEndAt = performance.now() + TEST_DURATION_S * 1000;
+    els.testResult.innerHTML = "";
+    renderRunning();
+    clearTestTimer();
+    testTimer = setInterval(() => {
+      if (performance.now() >= testEndAt) finishTest();
+      else renderRunning();
+    }, 100);
+  }
+
+  function startTest() {
+    if (!els.dot.classList.contains("on")) {
+      setHint("开始测试前请先连接坐垫。", true);
+      return;
+    }
+    if (!testInputsValid()) return;
+
+    testState = "countdown";
+    els.testResult.innerHTML = "";
+    refreshStartBtn();
+    let n = READY_COUNTDOWN_S;
+    els.testStatus.innerHTML = `${n}<span class="sub">准备</span>`;
+    clearTestTimer();
+    testTimer = setInterval(() => {
+      n -= 1;
+      if (n > 0) {
+        els.testStatus.innerHTML = `${n}<span class="sub">准备</span>`;
+      } else {
+        clearTestTimer();
+        beginWindow(); // window render replaces the countdown immediately
+      }
+    }, 1000);
+  }
+
+  els.sexMale.addEventListener("click", () => selectSex("male"));
+  els.sexFemale.addEventListener("click", () => selectSex("female"));
+  els.age.addEventListener("input", refreshStartBtn);
+  els.startTest.addEventListener("click", startTest);
+
+  els.btn.addEventListener("click", connect);
+  resetUI();
+  setHint("打开坐垫电源，然后点击「连接坐垫」。");
+</script>
+</body>
+</html>
