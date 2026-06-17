@@ -1,4 +1,5 @@
 #include <HardwareSerial.h>
+#include "esp_log.h"
 #include <DFRobotDFPlayerMini.h>
 #include <Wire.h>
 #include <Adafruit_GFX.h>
@@ -42,6 +43,9 @@
 #define OLED_WIDTH 128
 #define OLED_HEIGHT 64
 #define OLED_ADDR 0x3C
+#define I2C_CLOCK_HZ 100000
+#define I2C_TIMEOUT_MS 50
+#define PN532_I2C_ADDR 0x24
 
 // IncreMat BLE spec
 #define BLE_DEVICE_NAME      "IncreMat"
@@ -129,6 +133,28 @@ unsigned long activeLastRepMs = 0;
 uint8_t lastScanUid[NFC_UID_MAXLEN];
 uint8_t lastScanLen = 0;
 unsigned long lastScanMs = 0;
+
+static bool i2cDevicePresent(uint8_t addr) {
+  Wire.beginTransmission(addr);
+  return Wire.endTransmission() == 0;
+}
+
+static void scanI2cBus() {
+  Serial.println("I2C scan start");
+  uint8_t found = 0;
+  for (uint8_t addr = 1; addr < 127; addr++) {
+    Wire.beginTransmission(addr);
+    uint8_t err = Wire.endTransmission();
+    if (err == 0) {
+      Serial.printf("  I2C device at 0x%02X\n", addr);
+      found++;
+    }
+  }
+  if (found == 0) {
+    Serial.println("  No I2C devices found");
+  }
+  Serial.println("I2C scan done");
+}
 
 void notifyRepCount() {
   if (!repCountChar) return;
@@ -296,18 +322,14 @@ void clearOfflineBuffer() {
 
 void pollNfc() {
 #if NFC_DEBUG
-  // Liveness heartbeat: re-query the chip so we can tell "alive, no tag" apart
-  // from "PN532 not responding" (wiring / I2C jumper). Set NFC_DEBUG 0 to remove.
+  // Lightweight liveness heartbeat: probe I2C address only, avoiding extra PN532
+  // command traffic while normal polling is active on the shared OLED/NFC bus.
   static unsigned long lastHeartbeatMs = 0;
   if (millis() - lastHeartbeatMs >= NFC_DEBUG_INTERVAL_MS) {
     lastHeartbeatMs = millis();
-    uint32_t ver = nfc.getFirmwareVersion();
-    if (ver) {
-      Serial.printf("[NFC] reader alive (fw %u.%u) — waiting for tag\n",
-                    (ver >> 16) & 0xFF, (ver >> 8) & 0xFF);
-    } else {
-      Serial.println("[NFC] no response from PN532 — check wiring / I2C jumper");
-    }
+    Serial.println(i2cDevicePresent(PN532_I2C_ADDR)
+      ? "[NFC] PN532 I2C alive — waiting for tag"
+      : "[NFC] PN532 missing on I2C (check wiring / mode switch)");
   }
 #endif
   if (!nfcReady) return;
@@ -390,7 +412,7 @@ class BleServerCallbacks : public BLEServerCallbacks {
 
 class MusicTrackCallbacks : public BLECharacteristicCallbacks {
   void onWrite(BLECharacteristic* c) override {
-    std::string v = c->getValue();
+    String v = c->getValue();
     Serial.printf("Music track received: \"%s\"\n", v.c_str());
   }
 };
@@ -398,13 +420,13 @@ class MusicTrackCallbacks : public BLECharacteristicCallbacks {
 //   [0x01][uidLen][uid...] = add a known UID    [0x02] = clear roster
 class NfcRosterCallbacks : public BLECharacteristicCallbacks {
   void onWrite(BLECharacteristic* c) override {
-    std::string v = c->getValue();
-    if (v.empty()) return;
+    String v = c->getValue();
+    if (v.length() == 0) return;
     uint8_t cmd = (uint8_t)v[0];
-    if (cmd == 0x01 && v.size() >= 2) {
+    if (cmd == 0x01 && v.length() >= 2) {
       uint8_t len = (uint8_t)v[1];
-      if (len <= NFC_UID_MAXLEN && v.size() >= (size_t)(2 + len)) {
-        addKnown((const uint8_t*)v.data() + 2, len);
+      if (len <= NFC_UID_MAXLEN && v.length() >= (unsigned int)(2 + len)) {
+        addKnown((const uint8_t*)v.c_str() + 2, len);
       }
     } else if (cmd == 0x02) {
       knownCount = 0;
@@ -418,8 +440,8 @@ class NfcRosterCallbacks : public BLECharacteristicCallbacks {
 //   app writes [0x20] = send buffered sessions   [0x10] = ack upload, clear buffer
 class NfcOfflineCallbacks : public BLECharacteristicCallbacks {
   void onWrite(BLECharacteristic* c) override {
-    std::string v = c->getValue();
-    if (v.empty()) return;
+    String v = c->getValue();
+    if (v.length() == 0) return;
     uint8_t cmd = (uint8_t)v[0];
     if (cmd == 0x20)      dumpOfflineSessions();
     else if (cmd == 0x10) clearOfflineBuffer();
@@ -527,6 +549,12 @@ void setup() {
   Serial.println("Starting...");
   
   Wire.begin(OLED_SDA, OLED_SCL);
+  Wire.setClock(I2C_CLOCK_HZ);
+  Wire.setTimeOut(I2C_TIMEOUT_MS);
+  Serial.printf("I2C ready (SDA=%d SCL=%d @ %lu Hz)\n", OLED_SDA, OLED_SCL,
+                (unsigned long)I2C_CLOCK_HZ);
+  delay(5000);
+  scanI2cBus();
   if (display.begin(SSD1306_SWITCHCAPVCC, OLED_ADDR)) {
     displayReady = true;
     Serial.println("OLED ready");
@@ -535,11 +563,10 @@ void setup() {
     Serial.println("OLED failed - continuing without display");
   }
 
+  esp_log_level_set("i2c.master", ESP_LOG_NONE);
   nfc.begin();
   if (nfc.getFirmwareVersion()) {
-    nfc.SAMConfig();             // configure to read passive ISO14443A targets
-    // Cap passive-activation retries so empty polls return fast and don't stall
-    // the rep loop; a card that's actually present is still detected on try 1.
+    nfc.SAMConfig();
     nfc.setPassiveActivationRetries(NFC_ACTIVATION_RETRIES);
     nfcReady = true;
     Serial.println("PN532 ready");
@@ -548,9 +575,8 @@ void setup() {
   }
   loadNfcStore();
 
-  ledcSetup(VIBRATION_CHANNEL, VIBRATION_FREQ, VIBRATION_RES_BITS);
-  ledcAttachPin(VIBRATION_PIN, VIBRATION_CHANNEL);
-  ledcWrite(VIBRATION_CHANNEL, 0);
+  ledcAttach(VIBRATION_PIN, VIBRATION_FREQ, VIBRATION_RES_BITS);
+  ledcWrite(VIBRATION_PIN, 0);
   Serial.println("Vibration motor ready");
 
   dfSerial.begin(9600, SERIAL_8N1, 44, 43);
@@ -599,12 +625,12 @@ void loop() {
 
   // --- Vibration motor: 1-second pulse when the mat is pressed ---
   if (!isPressed && wasPressed) {
-    ledcWrite(VIBRATION_CHANNEL, VIBRATION_DUTY);
+    ledcWrite(VIBRATION_PIN, VIBRATION_DUTY);
     vibrating = true;
     vibrationStartMs = millis();
   }
   if (vibrating && (millis() - vibrationStartMs) >= VIBRATION_DURATION_MS) {
-    ledcWrite(VIBRATION_CHANNEL, 0);
+    ledcWrite(VIBRATION_PIN, 0);
     vibrating = false;
   }
 
